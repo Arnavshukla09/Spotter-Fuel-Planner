@@ -20,6 +20,8 @@ python manage.py runserver
 
 The API is available at `POST http://127.0.0.1:8000/api/v1/route-plans/`. OpenAPI documentation is at `http://127.0.0.1:8000/api/docs/`, and the minimal visual demo is at `http://127.0.0.1:8000/demo/`.
 
+The Vercel setup uses the WSGI entry point declared in `pyproject.toml` and the function bundle configuration in `vercel.json`. After importing and geocoding stations locally, create a clean, read-only station snapshot with `python scripts/create_demo_database.py`; it writes `deployment-data/fuel-stations.sqlite3`, which is included in the deployment bundle. Vercel's function reads this fixed snapshot; import, migration, and geocoding commands should be run locally rather than against its read-only runtime. Add `DJANGO_SECRET_KEY` as a Vercel environment variable with a newly generated secret and set `DJANGO_DEBUG=false`. Vercel's assigned deployment hostnames are added to Django's allowed hosts automatically. API route and geocoding cache entries are instance-local, and station price updates require a new deployment. The checked-in assessment data does not include station coordinates; route plans that require stops need nearby stations successfully geocoded.
+
 The CSV has no coordinates. Before requesting a route, enrich imported US stations with the one-time, resumable Census geocoder command:
 
 ```powershell
@@ -37,8 +39,8 @@ Content-Type: application/json
 
 ```json
 {
-  "start": "New York, NY",
-  "finish": "Chicago, IL",
+  "start": "Knoxville, TN",
+  "finish": "Nashville, TN",
   "initial_fuel_gallons": 50,
   "corridor_miles": 10
 }
@@ -50,7 +52,7 @@ The response includes the route as GeoJSON, distance and duration, fuel consumpt
 
 ## Design decisions
 
-- OSRM is the default routing adapter and receives one request for an uncached route. Replace `ROUTING_BASE_URL` with a managed or self-hosted OSRM instance for production reliability. Other routing services require a compatible adapter.
+- OSRM is the default routing adapter and receives one request for an uncached route. Use a compatible managed or self-hosted OSRM adapter for production reliability. Other routing services require a compatible adapter.
 - Nominatim geocodes only the two endpoint locations and caches them. It is not used to geocode the station dataset.
 - The Census geocoder enriches station coordinates once and stores them locally.
 - Endpoint geocoding accepts US mainland, Alaska, and Hawaii locations. Island or remote routes without nearby fuel observations may still return `422`.

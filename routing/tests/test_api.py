@@ -52,3 +52,7 @@ class RoutePlanApiTests(TestCase):
     def test_invalid_request_is_rejected_without_provider_calls(self):
         response = self.client.post("/api/v1/route-plans/", {"start": "New York, NY"}, format="json")
         self.assertEqual(response.status_code, 400)
+
+    def test_homepage_redirects_to_route_planner_demo(self):
+        response = self.client.get("/")
+        self.assertRedirects(response, "/demo/", fetch_redirect_response=True)
