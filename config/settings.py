@@ -35,6 +35,8 @@ for host_variable in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
 if not DEBUG and SECRET_KEY == "dev-only-change-me":
     raise RuntimeError("Set DJANGO_SECRET_KEY before deploying with DJANGO_DEBUG=false")
 
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+
 
 # Application definition
 
