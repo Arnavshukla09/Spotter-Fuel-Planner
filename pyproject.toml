@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [tool.vercel]
-entrypoint = "config.wsgi:application"
+entrypoint = "api.index:application"
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"
