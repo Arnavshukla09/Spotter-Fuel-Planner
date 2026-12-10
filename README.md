@@ -1,76 +1,145 @@
-# Spotter Fuel Planner
+# ClearHaul
 
-A Django REST API that accepts US start and finish locations, requests one driving route, finds local fuel stations near that route, and returns a range-safe, cost-aware refuelling plan.
+Route and fuel-stop planning for US road journeys, built with Django and Django REST Framework. ClearHaul combines a driving route with nearby station prices to estimate where to refuel, how much to buy, and what those purchases will cost.
 
-## Quick start
+[Live demo](https://spotter-fuel-planner.vercel.app/demo/) · [API documentation](https://spotter-fuel-planner.vercel.app/api/docs/) · [OpenAPI schema](docs/openapi.yaml) · [Postman collection](postman/spotter-fuel-planner.postman_collection.json)
 
-Requires Python 3.12 or newer. In PowerShell:
+## Try it
+
+Open the live demo and enter:
+
+| Field | Value |
+| --- | --- |
+| Starting location | Wichita Falls, TX |
+| Destination | Dallas, TX |
+| Fuel at start | 10 gallons |
+
+Select **Plan route**, then click the orange fuel-stop marker to inspect the purchase. This example returns approximately **140 miles**, a stop in **Bridgeport, TX**, and **4.004 gallons purchased for $11.14** with the bundled data. Routing results can change with the external provider.
+
+The demo includes 65 geocoded price observations representing 53 station locations. Other journeys may have insufficient station coverage.
+
+## Features
+
+- Driving routes rendered with Leaflet and free OpenStreetMap tiles.
+- Fuel planning with a 500-mile maximum range, 10 MPG, and configurable starting fuel.
+- Station selection based on route proximity, reachable distance, and price.
+- Purchase quantities and costs, route GeoJSON, distance, duration, and station details in one API response.
+- Cached endpoint lookups and routes; one OSRM request per uncached route.
+- CSV import and resumable batch station geocoding, kept outside the request path.
+- Request validation and explicit errors for unknown locations, unavailable providers, and infeasible plans.
+
+## Architecture
+
+| Component | Responsibility |
+| --- | --- |
+| [API view](routing/api/views.py) | Validate requests, reuse cached locations/routes, and return the plan |
+| [Provider adapters](routing/services/providers.py) | Nominatim endpoint geocoding and OSRM driving routes |
+| [Station repository](routing/services/station_repository.py) | Filter and group stored station observations |
+| [Route geometry](routing/services/geometry.py) | Use Shapely to select stations within the route corridor |
+| [Fuel planner](routing/services/fuel_planner.py) | Select reachable stations and calculate purchases using Decimal prices |
+| [Browser demo](routing/templates/routing/demo.html) | Display the route, stops, and purchase totals |
+
+**Stack:** Python, Django, Django REST Framework, SQLite, HTTPX, Shapely, drf-spectacular, Leaflet, OpenStreetMap, and Vercel. Station coordinates are enriched with the US Census batch geocoder.
+
+## Run locally
+
+Requires Python 3.12+ and internet access for external geocoding and routing services. In PowerShell:
 
 ```powershell
 git clone https://github.com/Arnavshukla09/Spotter-Fuel-Planner.git
 cd Spotter-Fuel-Planner
 python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.lock.txt
-python manage.py migrate
-python manage.py import_fuel_prices fuel-prices-for-be-assessment.csv --clear
-python manage.py geocode_stations --batch-size 1000
-python manage.py runserver
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock.txt
+.\.venv\Scripts\python.exe manage.py migrate
+.\.venv\Scripts\python.exe manage.py import_fuel_prices fuel-prices-for-be-assessment.csv --clear
+.\.venv\Scripts\python.exe manage.py geocode_stations --batch-size 1000
+.\.venv\Scripts\python.exe manage.py runserver
 ```
 
-The API is available at `POST http://127.0.0.1:8000/api/v1/route-plans/`. OpenAPI documentation is at `http://127.0.0.1:8000/api/docs/`, and the minimal visual demo is at `http://127.0.0.1:8000/demo/`.
+Open <http://127.0.0.1:8000/demo/> or <http://127.0.0.1:8000/api/docs/>.
 
-The Vercel setup uses the WSGI entry point declared in `pyproject.toml` and the function bundle configuration in `vercel.json`. After importing and geocoding stations locally, create a clean, read-only station snapshot with `python scripts/create_demo_database.py`; it writes `deployment-data/fuel-stations.sqlite3`, which is included in the deployment bundle. Vercel's function reads this fixed snapshot; import, migration, and geocoding commands should be run locally rather than against its read-only runtime. Add `DJANGO_SECRET_KEY` as a Vercel environment variable with a newly generated secret and set `DJANGO_DEBUG=false`. Vercel's assigned deployment hostnames are added to Django's allowed hosts automatically. API route and geocoding cache entries are instance-local, and station price updates require a new deployment. The checked-in assessment data does not include station coordinates; route plans that require stops need nearby stations successfully geocoded.
+The supplied CSV contains 7,531 US observations and 620 non-US rows, which the importer excludes. It has addresses but no coordinates. Geocoding saves progress, so an interrupted run can resume with the same command. Unmatched records can be retried with `--retry-failed`. Coverage depends on the addresses the geocoder can resolve.
 
-The CSV has no coordinates. Before requesting a route, enrich imported US stations with the one-time, resumable Census geocoder command:
+## API example
 
-```powershell
-python manage.py geocode_stations --batch-size 1000
-```
-
-The command processes all pending observations in batches and resumes from saved progress when rerun after an interruption. No-match records are marked attempted and won't loop on each run; use `python manage.py geocode_stations --retry-failed --batch-size 1000` when retrying those. This keeps geocoding out of the request path. The command pauses briefly between batches; use a production geocoder or a prepared coordinate file for a high-volume deployment. Setup and route requests require internet access to the external providers.
-
-## Request
-
-```http
-POST /api/v1/route-plans/
-Content-Type: application/json
-```
+`POST /api/v1/route-plans/`
 
 ```json
 {
-  "start": "Knoxville, TN",
-  "finish": "Nashville, TN",
-  "initial_fuel_gallons": 50,
+  "start": "Wichita Falls, TX",
+  "finish": "Dallas, TX",
+  "initial_fuel_gallons": 10,
   "corridor_miles": 10
 }
 ```
 
-`initial_fuel_gallons` defaults to a full 50-gallon tank. The fixed assessment assumptions are 10 MPG and a 500-mile maximum range. `corridor_miles` controls how far a station may be from the returned route; the default is 10 miles. The reported cost includes purchases made along the route; the starting fuel has no assigned purchase cost.
+Send it locally with PowerShell:
 
-The response includes the route as GeoJSON, distance and duration, fuel consumption, total purchased gallons, total cost, selected station details, assumptions, and a route-cache indicator. The route geometry can be rendered directly with Leaflet or MapLibre.
+```powershell
+$body = @{
+    start = "Wichita Falls, TX"
+    finish = "Dallas, TX"
+    initial_fuel_gallons = 10
+    corridor_miles = 10
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/route-plans/" -ContentType "application/json" -Body $body
+```
 
-## Design decisions
+| Field | Default | Accepted values |
+| --- | --- | --- |
+| `start`, `finish` | Required | US location strings, up to 255 characters |
+| `initial_fuel_gallons` | `50` | `0`–`50` gallons |
+| `corridor_miles` | `10` | `1`–`50` miles from the route |
 
-- OSRM is the default routing adapter and receives one request for an uncached route. Use a compatible managed or self-hosted OSRM adapter for production reliability. Other routing services require a compatible adapter.
-- Nominatim geocodes only the two endpoint locations and caches them. It is not used to geocode the station dataset.
-- The Census geocoder enriches station coordinates once and stores them locally.
-- Endpoint geocoding accepts US mainland, Alaska, and Hawaii locations. Island or remote routes without nearby fuel observations may still return `422`.
-- Canadian rows are filtered out during import. The source contains 7,531 US observations and 620 non-US rows.
-- Duplicate observations are preserved because the source has no timestamp and conflicting prices cannot be called “latest” honestly. For route planning, observations sharing the same source station ID, city, state, and coordinates are grouped and their prices averaged; the returned stop price reflects that deterministic policy.
-- Fuel planning uses Decimal prices and a greedy cheapest-reachable rule. It never chooses a leg longer than 500 miles and returns `422` when the cached station set cannot complete the route.
-- Station detours are represented by a route corridor, not an additional routing call, which keeps the request within the assessment’s one-call target.
+The response contains `route`, `fuel`, `meta`, and `assumptions`. Fuel totals include consumption, gallons purchased, purchase cost in USD, and stop details. Metadata reports cache reuse and the number of stations considered.
+
+Errors use HTTP `400` for invalid input, `404` for an unresolved location or missing route, `422` for an infeasible fuel plan, and `503` for unavailable station data or providers.
+
+## Planning assumptions
+
+- The tank holds 50 gallons, with fixed fuel economy of 10 MPG. Starting fuel defaults to a full tank.
+- Cost covers fuel purchased during the journey. Fuel already in the tank has no assigned purchase cost; a short journey with a full tank may therefore show $0.
+- The planner uses a greedy cheapest-reachable heuristic. It does not guarantee a globally minimum-cost journey.
+- Stations are matched through an approximate route corridor. Extra road distance and fuel used to reach a station are not calculated.
+- Prices come from the supplied dataset. Where observations share a station ID, city, state, and coordinates, prices are averaged because the source has no timestamp identifying a latest price.
+- The deployed station snapshot has limited coverage, and some geocoding matches are approximate. The demo uses historical prices rather than a live price feed.
+
+## Deployment and configuration
+
+Vercel serves Django through [`api/index.py`](api/index.py) and the rewrite in [`vercel.json`](vercel.json). It reads a bundled, read-only SQLite station snapshot. After importing and geocoding locally, refresh that snapshot with:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/create_demo_database.py
+```
+
+Commit the updated snapshot and redeploy to publish station changes. Run migrations, imports, and geocoding locally; the deployed database is read-only.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `DJANGO_SECRET_KEY` | Required in production; generate a private random key |
+| `DJANGO_DEBUG` | Set to `false` in production; defaults to `true` locally |
+| `DJANGO_ALLOWED_HOSTS` | Optional comma-separated hosts for a custom domain; Vercel-assigned hosts are added automatically |
+| `ROUTING_BASE_URL` | Optional OSRM-compatible service; defaults to the public OSRM server |
+| `GEOCODING_BASE_URL` | Optional Nominatim service; defaults to the public OpenStreetMap instance |
+| `EXTERNAL_HTTP_TIMEOUT_SECONDS` | Provider timeout; defaults to `8` |
+| `ROUTE_CACHE_TTL_SECONDS` | Route cache lifetime; defaults to `86400` |
+
+Generate a Django secret from the project directory:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+```
+
+Set variables in the hosting dashboard or your shell. [`.env.example`](.env.example) lists the settings; Django does not automatically load that file. The default providers and map tiles need no API keys. OpenStreetMap tiles use the canonical endpoint and a cross-origin referrer policy.
+
+The current cache is local to each Django process. A larger deployment would need shared caching, coordinated provider rate limits, broader station coverage, and managed or self-hosted routing/geocoding services.
 
 ## Verification
 
 ```powershell
-python -m pytest -q
-python -m ruff check .
-python manage.py check
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe manage.py check
 ```
 
-External providers are adapter modules and should be mocked in API tests. The local test suite never depends on live geocoding or routing services.
-
-## Assessment demonstration
-
-Import `postman/spotter-fuel-planner.postman_collection.json` and start the server. Open `/demo/` for a visual route and fuel-stop map or send the same request in Postman. For the Loom, show the request, the route and fuel stops, then briefly walk through `routing/services/fuel_planner.py`, the provider adapters, and the import/geocoding commands.
+The suite contains 10 tests covering fuel range boundaries, purchase decisions, unreachable stations, partial starting fuel, API validation, route-cache reuse, and the homepage redirect. External providers are mocked in API tests; the suite does not depend on live services.

@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Spotter Fuel Planner",
+    "name": "ClearHaul",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [{"key": "base_url", "value": "http://127.0.0.1:8000"}],
@@ -9,7 +9,7 @@
     "request": {
       "method": "POST",
       "header": [{"key": "Content-Type", "value": "application/json"}],
-      "body": {"mode": "raw", "raw": "{\n  \"start\": \"New York, NY\",\n  \"finish\": \"Chicago, IL\",\n  \"initial_fuel_gallons\": 50,\n  \"corridor_miles\": 10\n}"},
+      "body": {"mode": "raw", "raw": "{\n  \"start\": \"Wichita Falls, TX\",\n  \"finish\": \"Dallas, TX\",\n  \"initial_fuel_gallons\": 10,\n  \"corridor_miles\": 10\n}"},
       "url": {"raw": "{{base_url}}/api/v1/route-plans/", "host": ["{{base_url}}"], "path": ["api", "v1", "route-plans", ""]}
     }
   }]

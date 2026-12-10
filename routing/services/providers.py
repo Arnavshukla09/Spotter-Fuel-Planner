@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Protocol
 
 import httpx
 from django.conf import settings
@@ -17,14 +16,6 @@ class Route:
     distance_meters: float
     duration_seconds: float
     geometry: dict
-
-
-class LocationProvider(Protocol):
-    def geocode(self, query: str) -> Place: ...
-
-
-class RoutingProvider(Protocol):
-    def route(self, start: Place, finish: Place) -> Route: ...
 
 
 class NominatimProvider:

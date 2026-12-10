@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Spotter Fuel Planner API
+  title: ClearHaul API
   version: 1.0.0
   description: Route and fuel-stop planning for US journeys.
 paths:
