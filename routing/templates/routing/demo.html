@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Spotter Fuel Planner</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+    <style>
+      :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #17221f; background: #f4f5f1; }
+      * { box-sizing: border-box; }
+      body { margin: 0; }
+      main { max-width: 1120px; margin: 0 auto; padding: 36px 20px 56px; }
+      header { margin-bottom: 22px; }
+      h1 { margin: 0 0 8px; font-size: clamp(28px, 4vw, 42px); letter-spacing: -.04em; }
+      p { color: #65716c; line-height: 1.5; }
+      .panel { background: #fff; border: 1px solid #e3e7e2; border-radius: 16px; padding: 20px; box-shadow: 0 8px 28px #1e30220d; }
+      form { display: grid; grid-template-columns: 1fr 1fr 150px auto; gap: 12px; align-items: end; }
+      label { display: grid; gap: 7px; color: #4d5a54; font-size: 13px; font-weight: 650; }
+      input { width: 100%; border: 1px solid #d5dcd6; border-radius: 9px; padding: 11px 12px; color: inherit; font: inherit; }
+      input:focus-visible, button:focus-visible { outline: 3px solid #86c7b3; outline-offset: 2px; }
+      button { border: 0; border-radius: 9px; background: #126b52; color: white; padding: 12px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+      button:disabled { opacity: .6; cursor: wait; }
+      #status { min-height: 24px; margin: 14px 0 0; }
+      #results { display: none; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 16px; }
+      .metric { border-radius: 10px; background: #f5f7f4; padding: 13px; }
+      .metric span { display: block; color: #67736d; font-size: 12px; margin-bottom: 6px; }
+      .metric strong { font-size: 19px; }
+      #map { height: 470px; margin-top: 18px; border-radius: 12px; }
+      .legend { display: flex; gap: 18px; color: #59655f; font-size: 13px; margin-top: 12px; }
+      .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: #147758; }
+      .dot.stop { background: #ec8a35; }
+      @media (max-width: 720px) { main { padding: 24px 14px 36px; } form { grid-template-columns: 1fr 1fr; } form button { width: 100%; } #results { grid-template-columns: 1fr 1fr; } #map { height: 380px; } }
+      @media (max-width: 420px) { form { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Plan a fuel-smart route</h1>
+        <p>Compare a US driving route with nearby fuel prices and a 500-mile vehicle range.</p>
+      </header>
+      <section class="panel" aria-label="Route planner">
+        <form id="route-form">
+          <label>Starting location<input name="start" value="New York, NY" required maxlength="255"></label>
+          <label>Destination<input name="finish" value="Chicago, IL" required maxlength="255"></label>
+          <label>Fuel at start (gallons)<input name="initial_fuel_gallons" type="number" value="50" min="0" max="50" step="0.1"></label>
+          <button id="submit" type="submit">Plan route</button>
+        </form>
+        <p id="status" role="status" aria-live="polite"></p>
+        <div id="results" aria-live="polite"></div>
+        <div id="map" aria-label="Map showing the planned route and fuel stops"></div>
+        <div class="legend"><span><i class="dot"></i>Route</span><span><i class="dot stop"></i>Fuel stop</span></div>
+      </section>
+    </main>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+    <script>
+      const map = L.map('map').setView([39.5, -98.35], 4);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      const layers = L.featureGroup().addTo(map);
+      const form = document.querySelector('#route-form');
+      const status = document.querySelector('#status');
+      const button = document.querySelector('#submit');
+      const results = document.querySelector('#results');
+      const money = value => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
+
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        button.disabled = true;
+        status.textContent = 'Finding a route and comparing stations…';
+        results.style.display = 'none';
+        layers.clearLayers();
+        const fields = Object.fromEntries(new FormData(form));
+        fields.initial_fuel_gallons = Number(fields.initial_fuel_gallons);
+        try {
+          const response = await fetch('/api/v1/route-plans/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(fields)
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.detail || 'Route planning failed.');
+          const route = L.geoJSON({ type: 'Feature', geometry: data.route.geometry }, {
+            style: { color: '#147758', weight: 5, opacity: .9 }
+          }).addTo(layers);
+          L.circleMarker([data.route.start.latitude, data.route.start.longitude], {
+            radius: 7, color: '#126b52', fillColor: '#fff', fillOpacity: 1, weight: 3
+          }).bindTooltip('Start').addTo(layers);
+          L.circleMarker([data.route.finish.latitude, data.route.finish.longitude], {
+            radius: 7, color: '#126b52', fillColor: '#fff', fillOpacity: 1, weight: 3
+          }).bindTooltip('Finish').addTo(layers);
+          for (const stop of data.fuel.stops) {
+            const popup = document.createElement('div');
+            const name = document.createElement('strong');
+            name.textContent = stop.name;
+            const details = document.createElement('div');
+            details.textContent = `${stop.city}, ${stop.state}`;
+            const price = document.createElement('div');
+            price.textContent = `${stop.route_miles} mi · ${stop.gallons} gal · ${money(stop.cost)}`;
+            popup.append(name, details, price);
+            L.circleMarker([stop.latitude, stop.longitude], {
+              radius: 8, color: '#a4510e', weight: 2, fillColor: '#ec8a35', fillOpacity: 1
+            }).bindPopup(popup).addTo(layers);
+          }
+          const bounds = route.getBounds();
+          if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24] });
+          const values = [
+            ['Distance', `${data.route.distance_miles} mi`],
+            ['Fuel used', `${data.fuel.total_consumption_gallons} gal`],
+            ['Stops', data.fuel.stops.length],
+            ['Fuel cost', money(data.fuel.total_cost_usd)]
+          ];
+          results.replaceChildren(...values.map(([label, value]) => {
+            const metric = document.createElement('div');
+            metric.className = 'metric';
+            const caption = document.createElement('span');
+            caption.textContent = label;
+            const output = document.createElement('strong');
+            output.textContent = value;
+            metric.append(caption, output);
+            return metric;
+          }));
+          results.style.display = 'grid';
+          status.textContent = 'Route plan ready.';
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
